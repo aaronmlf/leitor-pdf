@@ -18,6 +18,12 @@ Os pacotes de Android e PC ficam em [GitHub Releases](https://github.com/aaronml
 - OCR em português para PDF digitalizado ou misto. Escolha a página atual, um intervalo ou as páginas pendentes. O modelo vem incluído. O texto reconhecido fica disponível para leitura em voz alta, busca e backup. Para PDFs protegidos por senha, o leitor usa a camada de texto disponível no documento.
 - Opção de usar apenas vozes locais, cancelar download de vozes, remover modelos Piper e limpar o cache de áudio.
 
+## Correções da versão 1.2.1
+
+- Com o filtro de vozes locais ativo, o leitor pausa e avisa se a voz escolhida ficar indisponível.
+- O backup ZIP leva o filtro de vozes locais para um perfil novo. Ao mesclar, o leitor conserva a preferência já definida no aparelho de destino.
+- Depois de consultar marcadores ou resultados de busca, **Voltar à posição anterior** recupera a frase de origem e salva o ponto de retomada.
+
 ## Comandos
 
 ```bash
@@ -71,7 +77,8 @@ npm run typecheck    # TS em todos os workspaces
 - [x] Ícones nativos gerados
 - [x] APK de teste gerado (`leitor-debug.apk`)
 - [ ] Teste no aparelho: tela apagada, prioridade de áudio e escolha da voz
-- [ ] Gerar e testar o instalador NSIS no Windows
+- [x] Gerar o instalador NSIS x64 no Windows
+- [ ] Validar a reprodução offline no Windows com voz Piper baixada
 - [ ] Validar a PWA no iPhone
 
 ## Status — Importação e leitura

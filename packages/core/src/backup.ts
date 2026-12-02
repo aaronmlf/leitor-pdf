@@ -48,7 +48,8 @@ export interface BackupPreview {
 }
 
 function portableSetting(key: string): boolean {
-  return key === 'engine' || key === 'rate' || key === 'readerAppearance' || key.startsWith('voice:')
+  return key === 'engine' || key === 'rate' || key === 'readerAppearance' ||
+    key === 'systemVoicesLocalOnly' || key.startsWith('voice:')
 }
 
 function originalPath(index: number): string { return `originals/${index}` }
@@ -97,7 +98,9 @@ export async function exportLibraryBackup(): Promise<Blob> {
   if (manifestSize > MAX_MANIFEST_BYTES) throw new Error('Os metadados da biblioteca excedem o limite de exportação.')
   checkArchiveSize(books.reduce((size, book) => size + book.original.size + (book.coverFile?.size ?? 0), manifestSize))
   zip.file(MANIFEST_PATH, contents, { compression: 'DEFLATE' })
-  return zip.generateAsync({ type: 'blob', mimeType: 'application/zip', streamFiles: true })
+  const archive = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', streamFiles: true })
+  checkArchiveSize(archive.size)
+  return archive
 }
 
 type JsonObject = Record<string, unknown>
@@ -169,7 +172,8 @@ function bookmarkRecord(value: unknown): value is BookmarkRecord {
 }
 
 function settingRecord(value: unknown): value is SettingRecord {
-  return object(value) && string(value.key) && portableSetting(value.key) && string(value.value)
+  return object(value) && string(value.key) && portableSetting(value.key) && string(value.value) &&
+    (value.key !== 'systemVoicesLocalOnly' || value.value === 'true' || value.value === 'false')
 }
 
 function invalidBackup(): Error { return new Error('O arquivo não contém um backup válido do Leitor.') }

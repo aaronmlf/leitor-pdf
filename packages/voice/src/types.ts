@@ -10,8 +10,10 @@ export interface VoiceInfo {
 export interface SpeakOptions {
   /** Velocidade: 1 = normal. */
   rate: number
-  /** id da voz em listVoices(); null/undefined = voz padrão do aparelho. */
+  /** id da voz em listVoices(); null/undefined = padrão, se o filtro local estiver desativado. */
   voiceId?: string | null
+  /** Exige uma voz do sistema identificada como local no momento da fala. */
+  localVoicesOnly?: boolean
   /**
    * Texto da frase seguinte, para o motor pré-gerar o áudio enquanto a atual
    * toca (evita pausas entre frases no Piper). Ignorado pelo motor do sistema.

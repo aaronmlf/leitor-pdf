@@ -187,7 +187,7 @@ export function SearchPanel({
       {viewResult && <button type="button" className="btn reader-standalone-action" onClick={viewResult}>Ver no texto</button>}
       {previousLocation && (
         <button type="button" className="btn reader-standalone-action" onClick={returnToLocation}>
-          Voltar à posição anterior à busca
+          Voltar à posição anterior
         </button>
       )}
       {query.trim() && (

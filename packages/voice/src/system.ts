@@ -37,15 +37,21 @@ export class SystemVoiceEngine implements VoiceEngine {
     await nextTick()
     if (token !== this.token) return
 
+    const voice = options.voiceId
+      ? synth.getVoices().find(candidate => candidate.voiceURI === options.voiceId &&
+        (!options.localVoicesOnly || candidate.localService === true))
+      : undefined
+    if (options.localVoicesOnly && !voice) {
+      options.onAbort?.('A voz local selecionada está indisponível. Abra Voz e escolha uma voz local disponível ou uma voz Piper baixada.')
+      return
+    }
+
     let aborted: string | null = null
     await new Promise<void>(resolve => {
       this.finishPlayback = resolve
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.rate = clampRate(options.rate)
       utterance.lang = 'pt-BR'
-      const voice = options.voiceId
-        ? synth.getVoices().find(candidate => candidate.voiceURI === options.voiceId)
-        : undefined
       if (voice) {
         utterance.voice = voice
         utterance.lang = voice.lang

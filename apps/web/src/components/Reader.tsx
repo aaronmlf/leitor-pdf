@@ -59,7 +59,7 @@ export default function Reader({
   const [panel, setPanel] = useState<Panel | null>(null)
   const [query, setQuery] = useState('')
   const [matchIndex, setMatchIndex] = useState(-1)
-  const [searchOrigin, setSearchOrigin] = useState<Position | null>(null)
+  const [navigationOrigin, setNavigationOrigin] = useState<Position | null>(null)
   const [manualScroll, setManualScroll] = useState(false)
   const [scrollRequest, setScrollRequest] = useState(0)
   const [bookmarkStatus, setBookmarkStatus] = useState<string | null>(null)
@@ -157,7 +157,8 @@ export default function Reader({
   }
 
   function navigateTo(chapterIndex: number, paragraphIndex?: number) {
-    setSearchOrigin(null)
+    setNavigationOrigin(null)
+    setMatchIndex(-1)
     setNavigationNotice(null)
     if (paragraphIndex === undefined) reader.gotoChapter(chapterIndex)
     else reader.gotoParagraph(chapterIndex, paragraphIndex)
@@ -165,10 +166,19 @@ export default function Reader({
     closePanel(true)
   }
 
+  function rememberNavigationOrigin(destination: Position) {
+    if (destination.chapterIndex === reader.chapterIndex && destination.sentenceIndex === reader.sentenceIndex) return
+    setNavigationOrigin(origin => origin ?? {
+      chapterIndex: reader.chapterIndex,
+      sentenceIndex: reader.sentenceIndex,
+    })
+  }
+
   function navigateBookmark(bookmark: BookmarkRecord) {
     const location = resolvedBookmarks.find(item => item.bookmark.id === bookmark.id)?.location
     if (!location) return
-    setSearchOrigin(null)
+    rememberNavigationOrigin(location)
+    setMatchIndex(-1)
     reader.seek(location.chapterIndex, location.sentenceIndex)
     setNavigationNotice(location.approximate ? 'O marcador foi aberto na posição mais próxima.' : null)
     centerSentence()
@@ -178,10 +188,7 @@ export default function Reader({
   function navigateMatch(index: number) {
     const result = matches[index]
     if (!result) return
-    if (!searchOrigin) setSearchOrigin({
-      chapterIndex: reader.chapterIndex,
-      sentenceIndex: reader.sentenceIndex,
-    })
+    rememberNavigationOrigin(result)
     if (reader.playing) reader.pause()
     setMatchIndex(index)
     reader.seek(result.chapterIndex, result.sentenceIndex, false)
@@ -189,15 +196,16 @@ export default function Reader({
     centerSentence()
   }
 
-  function returnToSearchOrigin() {
-    if (!searchOrigin) return
+  function returnToNavigationOrigin() {
+    if (!navigationOrigin) return
     if (reader.playing) reader.pause()
-    reader.seek(searchOrigin.chapterIndex, searchOrigin.sentenceIndex, false)
-    setSearchOrigin(null)
+    reader.seek(navigationOrigin.chapterIndex, navigationOrigin.sentenceIndex)
+    setNavigationOrigin(null)
     setMatchIndex(-1)
+    setNavigationNotice(null)
+    focusReading.current = true
     centerSentence()
     if (panel) closePanel(true)
-    else focusReading.current = true
   }
 
   function addCurrentBookmark() {
@@ -222,7 +230,7 @@ export default function Reader({
     if (direction === -1) reader.prevSentence()
     else reader.nextSentence()
     if (focus) focusReading.current = true
-    setSearchOrigin(null)
+    setNavigationOrigin(null)
     setMatchIndex(-1)
     setNavigationNotice(null)
     centerSentence()
@@ -230,7 +238,7 @@ export default function Reader({
 
   function chooseSentence(index: number) {
     reader.seek(reader.chapterIndex, index)
-    setSearchOrigin(null)
+    setNavigationOrigin(null)
     setMatchIndex(-1)
     setNavigationNotice(null)
     centerSentence()
@@ -396,8 +404,8 @@ export default function Reader({
                 searching={searching}
                 activeIndex={matchIndex}
                 navigate={navigateMatch}
-                previousLocation={!!searchOrigin}
-                returnToLocation={returnToSearchOrigin}
+                previousLocation={!!navigationOrigin}
+                returnToLocation={returnToNavigationOrigin}
                 viewResult={activeMatch ? () => closePanel(true) : undefined}
               />
             )}
@@ -501,8 +509,8 @@ export default function Reader({
           {(manualScroll || !settings.appearance.follow) && (
             <button type="button" className="btn" onClick={centerSentence}>Voltar à frase atual</button>
           )}
-          {searchOrigin && panel !== 'search' && (
-            <button type="button" className="btn" onClick={returnToSearchOrigin}>Voltar à posição anterior à busca</button>
+          {navigationOrigin && panel !== 'search' && (
+            <button type="button" className="btn" onClick={returnToNavigationOrigin}>Voltar à posição anterior</button>
           )}
           {bookmarkStatus && <span role="status">{bookmarkStatus}</span>}
         </div>

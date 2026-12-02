@@ -80,6 +80,7 @@ export function useReader(bookId: string, bookOverride?: ReaderSource) {
   const [voiceId, setVoiceIdState] = useState<string | null>(null)
   const [systemVoices, setSystemVoices] = useState<VoiceInfo[]>([])
   const [localVoicesOnly, setLocalVoicesOnly] = useState(false)
+  const localVoicesOnlyRef = useRef(false)
   const [speechError, setSpeechError] = useState<string | null>(null)
 
   // Seleção de motor de voz.
@@ -106,7 +107,8 @@ export function useReader(bookId: string, bookOverride?: ReaderSource) {
     : localVoicesOnly ? systemVoices.filter(voice => voice.localService === true) : systemVoices,
   [engineId, localVoicesOnly, piperCandidates, downloadedIds, systemVoices])
   const canPlay = engineSupported && engineLoaded && !voicesLoading && (
-    engineId === 'piper' ? !!voiceId && downloadedIds.includes(voiceId) : voices.length > 0
+    engineId === 'piper' ? !!voiceId && downloadedIds.includes(voiceId)
+      : localVoicesOnly ? voices.some(voice => voice.id === voiceId) : voices.length > 0
   )
   const activeVoice = voices.find(voice => voice.id === voiceId)
 
@@ -287,6 +289,7 @@ export function useReader(bookId: string, bookOverride?: ReaderSource) {
       void engine.speak(spokenText(sentence.text) || sentence.text, {
         rate: rateRef.current,
         voiceId: voiceRef.current,
+        localVoicesOnly: engineId === 'system' && localVoicesOnlyRef.current,
         prefetch: next ? spokenText(next.text) || next.text : null,
         onStart: () => { if (isCurrent()) setPlayback('playing') },
         onEnd: () => {
@@ -297,7 +300,7 @@ export function useReader(bookId: string, bookOverride?: ReaderSource) {
         onAbort,
       }).catch(error => onAbort(error instanceof Error ? error.message : 'Falha na reprodução.'))
     }
-  }, [engine, setPosition, sleep.checkChapterEnd, sleep.clear, stopPlayback, voices])
+  }, [engine, engineId, localVoicesOnly, setPosition, sleep.checkChapterEnd, sleep.clear, stopPlayback, voices])
 
   // Carrega o livro, capítulos e a última posição (só depende do livro).
   useEffect(() => {
@@ -374,7 +377,8 @@ export function useReader(bookId: string, bookOverride?: ReaderSource) {
         ensurePiper()
         setEngineIdState('piper')
       }
-      setLocalVoicesOnly(savedLocalOnly === 'true')
+      localVoicesOnlyRef.current = savedLocalOnly === 'true'
+      setLocalVoicesOnly(localVoicesOnlyRef.current)
       const value = Number(savedRate)
       if (Number.isFinite(value) && value >= 0.5 && value <= 3) {
         setRateState(value)
@@ -535,15 +539,16 @@ export function useReader(bookId: string, bookOverride?: ReaderSource) {
   )
 
   const setOnlyLocalVoices = useCallback((onlyLocal: boolean) => {
-    if (onlyLocal === localVoicesOnly) return
+    if (onlyLocal === localVoicesOnlyRef.current) return
     stopPlayback()
+    localVoicesOnlyRef.current = onlyLocal
     setVoicesLoading(true)
     setVoiceError(null)
     setLocalVoicesOnly(onlyLocal)
     void saveSetting('systemVoicesLocalOnly', String(onlyLocal)).catch(() => {
       setVoiceError('Não foi possível salvar o filtro de vozes do aparelho.')
     })
-  }, [localVoicesOnly, stopPlayback])
+  }, [stopPlayback])
 
   const applyOcrPage = useCallback((chapter: ChapterRecord) => {
     const current = bookRef.current

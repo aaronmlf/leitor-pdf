@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "npm run dev -w @leitor/web",
     "build": "npm run build -w @leitor/web",
+    "test": "node --test packages/voice/tests/system.test.mjs && playwright test",
     "preview": "npm run preview -w @leitor/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "desktop": "npm run dev -w @leitor/desktop --",
@@ -22,6 +23,7 @@
     "icons": "node scripts/make-icons.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "^1.57.0",
     "typescript": "5.9.3"
   }
 }
