@@ -17,6 +17,9 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
+import android.media.MediaDataSource;
+import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Binder;
@@ -43,6 +46,8 @@ public class PlaybackService extends Service {
     interface Listener {
         void onAction(String action);
         void onInterruption(String reason, long deadline);
+        void onClipStarted(String id);
+        void onClipFinished(String id, String error);
     }
 
     record MediaState(String title, String subtitle, String status, String artworkDataUrl,
@@ -89,6 +94,8 @@ public class PlaybackService extends Service {
     private boolean awaitingRemoteStart;
     private long deadline;
     private long timerUptime;
+    private MediaPlayer clipPlayer;
+    private String clipId;
 
     @Override
     public void onCreate() {
@@ -163,6 +170,7 @@ public class PlaybackService extends Service {
         handler.removeCallbacks(remoteTimeout);
         handler.removeCallbacks(timer);
         releaseResources();
+        stopClip(null);
         if (foreground) {
             stopForeground(mediaState != null ? STOP_FOREGROUND_DETACH : STOP_FOREGROUND_REMOVE);
             foreground = false;
@@ -205,6 +213,84 @@ public class PlaybackService extends Service {
             timerUptime = deadline <= 0 ? 0 : SystemClock.uptimeMillis() + Math.max(0, deadline - System.currentTimeMillis());
         }
         checkTimer();
+    }
+
+    void playClip(String id, byte[] wav, float rate) {
+        stopClip(null);
+        clipId = id;
+        if (!playing || !hasAudioFocus) {
+            finishClip("A leitura está pausada.");
+            return;
+        }
+        MediaPlayer player = new MediaPlayer();
+        clipPlayer = player;
+        player.setAudioAttributes(audioAttributes);
+        player.setOnPreparedListener(prepared -> {
+            if (clipPlayer != prepared) return;
+            try {
+                prepared.setPlaybackParams(new PlaybackParams().setSpeed(Math.max(0.5f, Math.min(3f, rate))));
+                prepared.start();
+                if (listener != null) listener.onClipStarted(id);
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Falha ao iniciar a frase", error);
+                finishClip("Não foi possível reproduzir esta frase.");
+            }
+        });
+        player.setOnCompletionListener(completed -> {
+            if (clipPlayer == completed) finishClip(null);
+        });
+        player.setOnErrorListener((failed, what, extra) -> {
+            if (clipPlayer == failed) finishClip("O Android não conseguiu reproduzir esta frase.");
+            return true;
+        });
+        try {
+            player.setDataSource(new WavDataSource(wav));
+            player.prepareAsync();
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Falha ao preparar a frase", error);
+            finishClip("Não foi possível abrir o áudio desta frase.");
+        }
+    }
+
+    void stopClip(String id) {
+        if (id == null || Objects.equals(id, clipId)) finishClip("Reprodução cancelada.");
+    }
+
+    private void finishClip(String error) {
+        String id = clipId;
+        clipId = null;
+        if (clipPlayer != null) {
+            clipPlayer.setOnPreparedListener(null);
+            clipPlayer.setOnCompletionListener(null);
+            clipPlayer.setOnErrorListener(null);
+            clipPlayer.release();
+            clipPlayer = null;
+        }
+        if (id != null && listener != null) listener.onClipFinished(id, error);
+    }
+
+    private static final class WavDataSource extends MediaDataSource {
+        private volatile byte[] bytes;
+
+        WavDataSource(byte[] bytes) {
+            this.bytes = bytes;
+        }
+
+        @Override
+        public int readAt(long position, byte[] buffer, int offset, int size) {
+            if (size == 0) return 0;
+            byte[] current = bytes;
+            if (current == null || position < 0 || position >= current.length) return -1;
+            int count = Math.min(size, current.length - (int) position);
+            System.arraycopy(current, (int) position, buffer, offset, count);
+            return count;
+        }
+
+        @Override public long getSize() {
+            byte[] current = bytes;
+            return current == null ? 0 : current.length;
+        }
+        @Override public void close() { bytes = null; }
     }
 
     private void checkTimer() {

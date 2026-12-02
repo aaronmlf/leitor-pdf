@@ -22,6 +22,7 @@ Os pacotes de Android e PC ficam em [GitHub Releases](https://github.com/aaronml
 
 - Com o filtro de vozes locais ativo, o leitor pausa e avisa se a voz escolhida ficar indisponível.
 - O backup ZIP leva o filtro de vozes locais para um perfil novo. Ao mesclar, o leitor conserva a preferência já definida no aparelho de destino.
+- O Piper usa o mapa de fonemas de cada voz, inclusive o da Edresson. No Android, o serviço de mídia reproduz as frases sintetizadas e atende aos comandos de pausa.
 - Depois de consultar marcadores ou resultados de busca, **Voltar à posição anterior** recupera a frase de origem e salva o ponto de retomada.
 
 ## Comandos

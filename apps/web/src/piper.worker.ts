@@ -1,6 +1,8 @@
 /// <reference lib="webworker" />
 
 import * as tts from '@mintplex-labs/piper-tts-web'
+import { PiperSynthesisSession } from './piper/synthesis'
+import { parsePiperConfig } from './piper/model'
 
 // WASMs self-hospedados (public/): sem CDN, funciona offline após o primeiro uso.
 const LOCAL_WASM_PATHS = {
@@ -40,9 +42,7 @@ const enqueue = <T>(job: () => Promise<T>): Promise<T> => {
   return result
 }
 
-// A lib trata TtsSession como singleton e trocar de voz sem reinit usa o
-// modelo errado: guardamos uma sessão por voz e zeramos o singleton antes.
-const sessions = new Map<string, Promise<InstanceType<typeof tts.TtsSession>>>()
+const sessions = new Map<string, Promise<PiperSynthesisSession>>()
 const downloads = new Map<number, AbortController>()
 
 async function voiceDirectory(): Promise<FileSystemDirectoryHandle> {
@@ -56,10 +56,11 @@ async function hasVoice(directory: FileSystemDirectoryHandle, voiceId: string): 
       directory.getFileHandle(`${voiceId}.onnx`),
       directory.getFileHandle(`${voiceId}.onnx.json`),
     ])
-    JSON.parse(await (await config.getFile()).text())
+    parsePiperConfig(JSON.parse(await (await config.getFile()).text()))
     return (await model.getFile()).size > 0
   } catch (error) {
-    if (error instanceof SyntaxError || (error instanceof DOMException && error.name === 'NotFoundError')) {
+    if (error instanceof SyntaxError || (error instanceof Error && error.message.startsWith('A configuração desta voz')) ||
+        (error instanceof DOMException && error.name === 'NotFoundError')) {
       return false
     }
     throw error
@@ -124,7 +125,7 @@ async function downloadVoice(voiceId: string, requestId: number, signal: AbortSi
   const directory = await voiceDirectory()
   if (await hasVoice(directory, voiceId)) return
   const config = await (await fetchVoiceFile(`${path}.json`, signal)).blob()
-  JSON.parse(await config.text())
+  parsePiperConfig(JSON.parse(await config.text()))
 
   // A configuração é gravada por último para que uma gravação parcial não apareça como voz baixada.
   await removeVoice(directory, voiceId)
@@ -143,15 +144,15 @@ async function downloadVoice(voiceId: string, requestId: number, signal: AbortSi
   }
 }
 
-function getSession(voiceId: string): Promise<InstanceType<typeof tts.TtsSession>> {
+function getSession(voiceId: string): Promise<PiperSynthesisSession> {
   const existing = sessions.get(voiceId)
   if (existing) return existing
   const created = (async () => {
-    if (!await hasVoice(await voiceDirectory(), voiceId)) {
+    const directory = await voiceDirectory()
+    if (!await hasVoice(directory, voiceId)) {
       throw new Error('Baixe esta voz antes de ouvir.')
     }
-    ;(tts.TtsSession as unknown as { _instance: unknown })._instance = null
-    return tts.TtsSession.create({ voiceId, wasmPaths: LOCAL_WASM_PATHS })
+    return PiperSynthesisSession.create(directory, voiceId, LOCAL_WASM_PATHS)
   })()
   sessions.set(voiceId, created)
   created.catch(() => sessions.delete(voiceId))
@@ -203,8 +204,10 @@ ctx.addEventListener('message', event => {
         }
         case 'remove': {
           await enqueue(async () => {
-            await removeVoice(await voiceDirectory(), req.voiceId)
+            const session = sessions.get(req.voiceId)
             sessions.delete(req.voiceId)
+            await (await session)?.dispose()
+            await removeVoice(await voiceDirectory(), req.voiceId)
           })
           ctx.postMessage({ type: 'done', requestId: req.requestId })
           break

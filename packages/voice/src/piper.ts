@@ -38,6 +38,10 @@ export interface PiperVoiceEngineOptions {
   createWorker: () => Worker
   /** Cache persistente de áudio (IndexedDB no app). */
   cache?: AudioCache
+  playback?: {
+    play(blob: Blob, options: { rate: number; onStart?: () => void }): Promise<void>
+    stop(): void
+  }
 }
 
 export class PiperVoiceEngine implements VoiceEngine {
@@ -45,6 +49,7 @@ export class PiperVoiceEngine implements VoiceEngine {
   readonly label = 'Piper (offline, no navegador)'
   private readonly worker: Worker
   private readonly cache?: AudioCache
+  private readonly playback?: PiperVoiceEngineOptions['playback']
   private readonly waiting = new Map<
     number,
     {
@@ -65,6 +70,7 @@ export class PiperVoiceEngine implements VoiceEngine {
   constructor(options: PiperVoiceEngineOptions) {
     this.worker = options.createWorker()
     this.cache = options.cache
+    this.playback = options.playback
     this.worker.onmessage = event => this.handleMessage(event as MessageEvent<PiperResponse>)
     this.worker.onerror = event => this.failWorker(event.message || 'Falha no worker do Piper.')
   }
@@ -164,6 +170,7 @@ export class PiperVoiceEngine implements VoiceEngine {
   stop(): void {
     this.token++
     this.audio?.pause()
+    this.playback?.stop()
     this.finishPlayback?.()
   }
 
@@ -229,6 +236,14 @@ export class PiperVoiceEngine implements VoiceEngine {
   }
 
   private async play(blob: Blob, token: number, options: SpeakOptions): Promise<void> {
+    if (this.playback) {
+      await this.playback.play(blob, {
+        rate: clampRate(options.rate),
+        onStart: () => { if (token === this.token) options.onStart?.() },
+      })
+      if (token === this.token) options.onEnd?.()
+      return
+    }
     const url = URL.createObjectURL(blob)
     const audio = new Audio()
     audio.src = url
@@ -322,7 +337,7 @@ function toVoiceOption(raw: PiperVoiceRaw): PiperVoiceOption {
 }
 
 function cacheKey(voiceId: string, text: string): string {
-  return `${voiceId}:${hashText(text)}`
+  return `${voiceId}:model-phonemes-v2:${hashText(text)}`
 }
 
 /** FNV-1a: chave curta e estável para o cache de frases. */

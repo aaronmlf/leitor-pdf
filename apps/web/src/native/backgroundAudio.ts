@@ -20,14 +20,68 @@ interface BackgroundAudioPlugin {
   stop(options: { keepSession?: boolean }): Promise<void>
   updateState(state: BackgroundPlaybackState): Promise<void>
   setTimer(options: { deadline: number | null }): Promise<void>
+  beginClip(options: { id: string; size: number }): Promise<void>
+  appendClip(options: { id: string; base64: string }): Promise<void>
+  playClip(options: { id: string; rate: number }): Promise<void>
+  stopClip(options: { id: string }): Promise<void>
   addListener(event: 'audioFocusLost', listener: (event: { reason?: BackgroundAudioInterruption; deadline?: number }) => void): Promise<PluginListenerHandle>
   addListener(event: 'audioAction', listener: (event: { action: BackgroundAudioAction }) => void): Promise<PluginListenerHandle>
+  addListener(event: 'clipStarted', listener: (event: { id: string }) => void): Promise<PluginListenerHandle>
 }
 
 const BackgroundAudio = registerPlugin<BackgroundAudioPlugin>('BackgroundAudio')
 
 export function isAndroidAudio(): boolean {
   return Capacitor.getPlatform() === 'android'
+}
+
+export function createNativePiperPlayback() {
+  if (!isAndroidAudio()) return undefined
+
+  let version = 0
+  let activeId: string | null = null
+  const stop = () => {
+    version++
+    const id = activeId
+    activeId = null
+    if (id) void BackgroundAudio.stopClip({ id }).catch(error => console.warn('Falha ao parar a frase', error))
+  }
+
+  const play = async (blob: Blob, options: { rate: number; onStart?: () => void }): Promise<void> => {
+    stop()
+    const request = version
+    const id = crypto.randomUUID()
+    activeId = id
+    const isCurrent = () => request === version && activeId === id
+    const checkCurrent = () => {
+      if (!isCurrent()) throw new DOMException('Reprodução cancelada.', 'AbortError')
+    }
+    const listener = await BackgroundAudio.addListener('clipStarted', event => {
+      if (event.id === id && isCurrent()) options.onStart?.()
+    })
+    try {
+      checkCurrent()
+      await BackgroundAudio.beginClip({ id, size: blob.size })
+      const chunkSize = 96 * 1024
+      for (let offset = 0; offset < blob.size; offset += chunkSize) {
+        checkCurrent()
+        const bytes = new Uint8Array(await blob.slice(offset, offset + chunkSize).arrayBuffer())
+        checkCurrent()
+        let binary = ''
+        for (let index = 0; index < bytes.length; index += 8192) {
+          binary += String.fromCharCode(...bytes.subarray(index, index + 8192))
+        }
+        await BackgroundAudio.appendClip({ id, base64: btoa(binary) })
+      }
+      checkCurrent()
+      await BackgroundAudio.playClip({ id, rate: options.rate })
+    } finally {
+      if (activeId === id) activeId = null
+      await listener.remove().catch(() => undefined)
+      await BackgroundAudio.stopClip({ id }).catch(() => undefined)
+    }
+  }
+  return { play, stop }
 }
 
 export async function startBackgroundAudio(): Promise<boolean> {

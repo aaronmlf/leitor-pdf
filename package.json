@@ -12,7 +12,7 @@
   "scripts": {
     "dev": "npm run dev -w @leitor/web",
     "build": "npm run build -w @leitor/web",
-    "test": "node --test packages/voice/tests/system.test.mjs && playwright test",
+    "test": "node --test packages/voice/tests/*.test.mjs apps/web/tests/piper-model.test.mjs && playwright test",
     "preview": "npm run preview -w @leitor/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "desktop": "npm run dev -w @leitor/desktop --",

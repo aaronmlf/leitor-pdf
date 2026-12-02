@@ -7,6 +7,7 @@ import android.content.ServiceConnection;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Base64;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -17,11 +18,13 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 /** Liga a sessão do leitor no WebView ao serviço de reprodução. */
 @CapacitorPlugin(name = "BackgroundAudio")
 public class BackgroundAudioPlugin extends Plugin {
+    private static final int MAX_CLIP_BYTES = 32 * 1024 * 1024;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private PlaybackConnection connection;
     private PlaybackService.MediaState mediaState;
     private long timerDeadline;
     private boolean destroyed;
+    private ClipTransfer clip;
 
     @PluginMethod
     public void start(PluginCall call) {
@@ -79,9 +82,96 @@ public class BackgroundAudioPlugin extends Plugin {
         });
     }
 
+    @PluginMethod
+    public void beginClip(PluginCall call) {
+        String id = call.getString("id", "");
+        int size = call.getInt("size", 0);
+        mainHandler.post(() -> {
+            cancelClip(null);
+            if (destroyed || connection == null || connection.service == null || id.isEmpty() || id.length() > 100) {
+                call.reject("O serviço de áudio não está pronto.");
+                return;
+            }
+            if (size < 44 || size > MAX_CLIP_BYTES) {
+                call.reject("O áudio da frase excede o tamanho permitido.");
+                return;
+            }
+            clip = new ClipTransfer(id, size);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void appendClip(PluginCall call) {
+        String id = call.getString("id", "");
+        String data = call.getString("base64", "");
+        mainHandler.post(() -> {
+            if (clip == null || !clip.id.equals(id) || clip.wav == null) {
+                call.reject("O envio de áudio foi cancelado.");
+                return;
+            }
+            if (data.isEmpty() || data.length() > 128 * 1024) {
+                cancelClip(id);
+                call.reject("O áudio da frase excede o tamanho permitido.");
+                return;
+            }
+            try {
+                byte[] bytes = Base64.decode(data, Base64.NO_WRAP);
+                if (bytes.length > clip.wav.length - clip.received) {
+                    cancelClip(id);
+                    call.reject("O áudio da frase contém dados demais.");
+                    return;
+                }
+                System.arraycopy(bytes, 0, clip.wav, clip.received, bytes.length);
+                clip.received += bytes.length;
+                call.resolve();
+            } catch (RuntimeException error) {
+                cancelClip(id);
+                call.reject("Não foi possível enviar o áudio ao Android.", error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void playClip(PluginCall call) {
+        String id = call.getString("id", "");
+        float rate = call.getData().optDouble("rate", 1d) > 0
+                ? (float) call.getData().optDouble("rate", 1d) : 1f;
+        mainHandler.post(() -> {
+            if (clip == null || !clip.id.equals(id) || clip.wav == null || connection == null || connection.service == null) {
+                call.reject("A reprodução da frase foi cancelada.");
+                return;
+            }
+            try {
+                if (clip.received != clip.wav.length) {
+                    cancelClip(id);
+                    call.reject("O envio de áudio ficou incompleto.");
+                    return;
+                }
+                byte[] wav = clip.wav;
+                clip.wav = null;
+                clip.playCall = call;
+                connection.service.playClip(id, wav, rate);
+            } catch (RuntimeException error) {
+                cancelClip(id);
+                call.reject("Não foi possível iniciar a frase.", error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopClip(PluginCall call) {
+        String id = call.getString("id", "");
+        mainHandler.post(() -> {
+            cancelClip(id);
+            call.resolve();
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
         destroyed = true;
+        cancelClip(null);
         mediaState = null;
         if (connection != null) {
             connection.completeStart(false);
@@ -91,6 +181,7 @@ public class BackgroundAudioPlugin extends Plugin {
     }
 
     private void stopPlayback(boolean keepSession) {
+        cancelClip(null);
         if (!keepSession) mediaState = null;
         if (connection == null) return;
         connection.stop(keepSession);
@@ -98,6 +189,31 @@ public class BackgroundAudioPlugin extends Plugin {
 
     private static void resolveStart(PluginCall call, boolean started) {
         call.resolve(new JSObject().put("started", started));
+    }
+
+    private void cancelClip(String id) {
+        if (clip == null || (id != null && !clip.id.equals(id))) return;
+        ClipTransfer current = clip;
+        clip = null;
+        if (connection != null && connection.service != null) connection.service.stopClip(current.id);
+        current.discard();
+        if (current.playCall != null) current.playCall.reject("Reprodução cancelada.");
+    }
+
+    private static final class ClipTransfer {
+        final String id;
+        byte[] wav;
+        PluginCall playCall;
+        int received;
+
+        ClipTransfer(String id, int size) {
+            this.id = id;
+            wav = new byte[size];
+        }
+
+        void discard() {
+            wav = null;
+        }
     }
 
     private final class PlaybackConnection implements ServiceConnection, PlaybackService.Listener {
@@ -188,6 +304,22 @@ public class BackgroundAudioPlugin extends Plugin {
         public void onInterruption(String reason, long deadline) {
             if (deadline != 0 && timerDeadline == deadline) timerDeadline = 0L;
             publishInterruption(reason, deadline);
+        }
+
+        @Override
+        public void onClipStarted(String id) {
+            execute(() -> notifyListeners("clipStarted", new JSObject().put("id", id)));
+        }
+
+        @Override
+        public void onClipFinished(String id, String error) {
+            if (clip == null || !clip.id.equals(id)) return;
+            ClipTransfer current = clip;
+            clip = null;
+            current.discard();
+            if (current.playCall == null) return;
+            if (error == null) current.playCall.resolve();
+            else current.playCall.reject(error);
         }
 
         private void publishInterruption(String reason, long deadline) {

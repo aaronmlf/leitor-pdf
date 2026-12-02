@@ -16,6 +16,7 @@ import type { BookRecord, ChapterRecord } from '@leitor/core'
 import { PiperVoiceEngine, SystemVoiceEngine } from '@leitor/voice'
 import type { AudioCache, DownloadProgress, PiperVoiceOption, VoiceEngine, VoiceInfo } from '@leitor/voice'
 import {
+  createNativePiperPlayback,
   isAndroidAudio,
   onBackgroundAudioAction,
   onBackgroundAudioFocusLost,
@@ -191,6 +192,7 @@ export function useReader(bookId: string, bookOverride?: ReaderSource) {
         createWorker: () =>
           new Worker(new URL('../piper.worker.ts', import.meta.url), { type: 'module' }),
         cache: bookOverride ? undefined : audioCache,
+        playback: createNativePiperPlayback(),
       })
       setPiperEngine(piperRef.current)
     }
