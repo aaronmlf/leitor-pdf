@@ -46,21 +46,35 @@ jobs:
         env:
           CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
       - run: npm run desktop:build -- --bundles ${{ matrix.bundle }}
-      - name: Validar atualização do instalador Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $installer = Get-Item apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
-          ./scripts/test-windows-upgrade.ps1 -Installer $installer.FullName
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.bundle }}
           path: apps/desktop/src-tauri/target/release/bundle/${{ matrix.bundle }}/*.${{ matrix.suffix }}
           if-no-files-found: error
 
+  windows-upgrade:
+    runs-on: windows-latest
+    needs: desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-nsis
+          path: installer
+      - name: Validar atualização do instalador Windows
+        shell: pwsh
+        run: |
+          $installer = Get-Item installer/*.exe
+          ./scripts/test-windows-upgrade.ps1 -Installer $installer.FullName
+
   attach:
     runs-on: ubuntu-latest
-    needs: desktop
+    needs: windows-upgrade
     permissions:
       contents: write
     steps:
